@@ -48,6 +48,9 @@ GEN_DIR = ROOT / "assets" / "generated"
 # 브라우저(js/db.js)와 같은 관리자 비밀번호 해시 (PBKDF2-SHA256, 150000회)
 ADMIN_SALT = "cjh-admin-v1:43a4a256b78ca4d2"
 ADMIN_HASH = "25f54d7ba35fe24f91fbdea8463733e7002013d95351952eb888fdba95cd6818"
+# 환경변수 ADMIN_PASSWORD 가 있으면 그 비밀번호만 관리자 비밀번호로 인정합니다(위 해시는 쓰지 않음).
+# Railway 에서는 Variables 에 ADMIN_PASSWORD 를 추가하면 됩니다.
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 TOKENS: dict[str, float] = {}          # 토큰 해시 → 만료 시각 (sessions.json 에도 보관 → 서버를 다시 켜도 유지)
 SESSION_FILE = SECRET_DIR / "sessions.json"
 
@@ -232,8 +235,12 @@ def api_images(body: dict) -> dict:
 def admin_login(body: dict) -> dict:
     rate_limit("login", 10, 300)
     pw = str(body.get("password") or "")
-    h = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), ADMIN_SALT.encode("utf-8"), 150000).hex()
-    if not hmac.compare_digest(h, ADMIN_HASH):
+    if ADMIN_PASSWORD:
+        ok = hmac.compare_digest(pw.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
+    else:
+        h = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), ADMIN_SALT.encode("utf-8"), 150000).hex()
+        ok = hmac.compare_digest(h, ADMIN_HASH)
+    if not ok:
         raise ApiError(401, "관리자 비밀번호가 올바르지 않습니다.")
     token = secrets.token_urlsafe(32)
     TOKENS[_tok_hash(token)] = time.time() + TOKEN_TTL
@@ -426,6 +433,8 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     _load_sessions()
+    if PUBLIC and not ADMIN_PASSWORD:
+        print("[경고] 공개 배포 모드인데 ADMIN_PASSWORD 가 없습니다. Railway Variables 에 ADMIN_PASSWORD 를 추가하세요.")
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"로컬 서버: http://localhost:{PORT}  (키 저장 위치: {SECRET_FILE})")
     if LAN:
