@@ -85,10 +85,15 @@
     return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
   async function adminLogin(password) {
-    if ((await pbkdf2(String(password || ""), ADMIN_SALT)) !== ADMIN_HASH) fail("관리자 비밀번호가 올바르지 않습니다.");
+    password = String(password || "");
+    if (await localServer()) {
+      // server.py 로 실행 중이면 서버가 비밀번호를 확인합니다 (Railway 의 ADMIN_PASSWORD 환경변수 또는 기본 해시).
+      // 성공하면 서버용 관리자 토큰도 함께 받습니다 (API 키 저장 · AI 호출에 사용).
+      await serverAuth(password);
+    } else if ((await pbkdf2(password, ADMIN_SALT)) !== ADMIN_HASH) {
+      fail("관리자 비밀번호가 올바르지 않습니다.");
+    }
     sessionStorage.setItem(ADMIN_KEY, "1");
-    // 로컬 서버(server.py)로 실행 중이면 서버용 관리자 토큰도 받아 둠 (API 키 저장 · AI 호출에 사용)
-    if (await localServer()) await serverAuth(password).catch(() => {});
     return true;
   }
   async function adminLogout() { sessionStorage.removeItem(ADMIN_KEY); sessionStorage.removeItem(API_TOKEN); }
