@@ -36,7 +36,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT", "5510"))
 LAN = "--lan" in sys.argv[1:]
-HOST = "0.0.0.0" if LAN else os.environ.get("HOST", "127.0.0.1")
+# 공개 배포 모드: Railway 같은 호스팅에서는 모든 접속이 '다른 기기'로 보이므로 이 모드를 켠다.
+# PUBLIC_MODE=1 로 직접 켜거나, Railway 에서 실행되면(RAILWAY_ENVIRONMENT 가 있으면) 자동으로 켜진다.
+# 이 모드에서도 관리자 기능 · API 키는 관리자 비밀번호 토큰이 있어야만 쓸 수 있다.
+PUBLIC = bool(os.environ.get("PUBLIC_MODE") or os.environ.get("RAILWAY_ENVIRONMENT"))
+HOST = "0.0.0.0" if (LAN or PUBLIC) else os.environ.get("HOST", "127.0.0.1")
 SECRET_DIR = Path.home() / ".cjh-course-platform"
 SECRET_FILE = SECRET_DIR / "secrets.json"
 GEN_DIR = ROOT / "assets" / "generated"
@@ -311,8 +315,16 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _remote(self) -> bool:
         """이 컴퓨터가 아닌 기기에서 온 요청인지 (--lan 일 때만 생길 수 있음)"""
+        if PUBLIC:
+            return False
         ip = self.client_address[0]
         return not (ip.startswith("127.") or ip in ("::1", "::ffff:127.0.0.1"))
+
+    def _origins(self) -> tuple:
+        """같은 출처로 인정하는 주소 (공개 배포 모드에서는 https 주소도 포함)"""
+        host = self.headers.get("Host", "")
+        base = (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}")
+        return base + ((f"https://{host}", f"http://{host}") if PUBLIC and host else ())
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -353,12 +365,12 @@ class Handler(SimpleHTTPRequestHandler):
         # 다른 사이트에서 몰래 호출하지 못하게 같은 출처만 허용
         origin = self.headers.get("Origin")
         if path == "/api/live/play":   # 학생 휴대폰(같은 Wi-Fi)에서 오는 퀴즈 응답 — 토큰 없이 공개
-            if origin and origin not in (f"http://{self.headers.get('Host', '')}", f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+            if origin and origin not in (f"http://{self.headers.get('Host', '')}",) + self._origins():
                 return self._json(403, {"error": "허용되지 않은 출처입니다."})
             return self._live_play()
         if self._remote():
             return self._json(403, {"error": "이 기기에서는 퀴즈 응답만 할 수 있습니다."})
-        if origin and origin not in (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+        if origin and origin not in self._origins():
             return self._json(403, {"error": "허용되지 않은 출처입니다."})
         if ebook_tools.proxy(self, "POST", path, require_admin=require_admin, get_key=get_key,
                              ApiError=ApiError, rate_limit=rate_limit):
